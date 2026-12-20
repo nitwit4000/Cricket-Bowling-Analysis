@@ -1,103 +1,95 @@
 from ultralytics import YOLO
 import cv2
 import numpy as np
+from pathlib import Path
 
-model = YOLO("models/pitch-geometry-detector.pt")
-video = cv2.VideoCapture("bowling-videos/my-bowling.mp4")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-ret, frame = video.read()
+MODEL_PATH = PROJECT_ROOT / "models" / "pitch-geometry-detector.pt"
+VIDEO_PATH = PROJECT_ROOT / "bowling-videos" / "my-bowling.mp4"
+OUTPUT_PATH = PROJECT_ROOT / "outputs" / "output_video.mp4"
 
-fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-height, width = frame.shape[:2]
-video_writer = cv2.VideoWriter("output_video.mp4", fourcc, 5, (width, height))
+model = YOLO(str(MODEL_PATH))
+video = cv2.VideoCapture(str(VIDEO_PATH))
 
-def box_center(box):
+def box_center(box, type):
     x1, y1, x2, y2 = box
-    return ((x1 + x2) // 2, (y1 + y2) // 2)
+    return ((x1 + x2) // 2, y2) if type == "stumps" else ((x1 + x2) // 2, (y1 + y2) // 2)
 
-pitch_points = [
-    (0.00, 0.00),   # stump center
-    (0.00, 20.00),  #other stump center
-    (-0.66, 0.00),   # bowling crease
-    (-0.66, 1.22),   # popping crease
-]
+def transform(results):
+    pitch_points = [
+        (0.00, 0.00),   # stump center
+        (0.00, 20.1168),  #other stump center
+        (-1.2192, 1.2192),   # popping crease left edge
+        (-0.1143, 1.2192),   # popping crease overlapping with stumps
+    ]
 
-img_points = []
-center = None
-results = None
-main_frame = frame.copy()
-results = model(frame)
+    img_points = []
 
-'''while True:
-    ret, frame = video.read()
-    if not ret:
-        break
-    results = model(frame)
-    annotated_frame = results[0].plot()
     for result in results:
         boxes = result.boxes
-        for i, box in enumerate(boxes):
-            if result.names[int(box.cls[0])] == "stumps" and box.conf[0].item() > 0.4:
+        for box in boxes:
+            if result.names[int(box.cls[0])] == "stumps" and box.conf[0].item() > 0.5:
                 x1, y1, x2, y2 = map(int, box.xyxy[0])
-                center = box_center((x1, y1, x2, y2))
+                center = box_center((x1, y1, x2, y2), "stumps")
                 img_points.append((center, "stumps"))
             if result.names[int(box.cls[0])] == "popping-crease" and box.conf[0].item() > 0.5:
                 x1, y1, x2, y2 = map(int, box.xyxy[0])
-                center = box_center((x1, y1, x2, y2))
-                img_points.append((center, "popping-crease"))
-            if result.names[int(box.cls[0])] == "bowling-crease" and box.conf[0].item() > 0.5:
+                img_points.append(((x1, y1, x2, y2), "popping-crease")) #storing endpoints of bounding box
+
+    stump_pts = sorted([pt for pt, label in img_points if label == "stumps"], key=lambda x: x[1], reverse=True)
+    bowling_crease_pts = [pt for pt, label in img_points if label == "bowling-crease"]
+    popping_crease_pts = [pt for pt, label in img_points if label == "popping-crease"]
+    if len(popping_crease_pts) == 0 or len(stump_pts) <= 1:
+        return None
+    img_points = [stump_pts[0], stump_pts[1], popping_crease_pts[0][:2], popping_crease_pts[0][2:]]
+
+    pitch_points = np.array(pitch_points, dtype=np.float32)
+    img_points = np.array(img_points, dtype=np.float32)
+
+    M, mask = cv2.findHomography(img_points, pitch_points, method = 0)
+    #print(M)
+    if M is None or not np.isfinite(M).all(): 
+        return None
+
+    img_points = img_points.reshape(-1, 1, 2)
+    print("Calibration points:", cv2.perspectiveTransform(img_points.reshape(-1, 1, 2), M))
+    #print()
+    #print("Pitch coordinates:", pitch_coordinates)
+    return M
+
+if not video.isOpened(): raise Exception("Video could not be opened.")
+ret, frame = video.read()
+if not ret:
+    raise Exception("Could not read the first video frame.")
+
+coord_list = []
+results = model(frame, verbose = False)
+M = transform(results)
+while ret:
+    if results is None: 
+        results = model(frame, verbose = False)
+        if M is None: M = transform(results)
+    if M is None: 
+        ret, frame = video.read()
+        results = None
+        continue
+    for result in results:
+        boxes = result.boxes
+        for box in boxes:
+            if result.names[int(box.cls[0])] == "ball" and box.conf[0].item() > 0.4:
                 x1, y1, x2, y2 = map(int, box.xyxy[0])
-                center = box_center((x1, y1, x2, y2))
-                img_points.append((center, "bowling-crease"))
-    video_writer.write(annotated_frame)
+                ball_x = (x1 + x2) / 2
+                ball_y = y2
+                ball_pt = np.array([[[ball_x, ball_y]]], dtype=np.float32)
+                coords = cv2.perspectiveTransform(ball_pt, M)
+                print(coords)
+                coord_list.append(coords)
+                cv2.imshow("Ball Frame", frame)
+                if cv2.waitKey(30) & 0xFF == ord('q'):
+                    break
+    ret, frame = video.read()
+    results = None
 
-#img_points.append(center)'''
-
-for result in results:
-    boxes = result.boxes
-    for i, box in enumerate(boxes):
-        if result.names[int(box.cls[0])] == "stumps" and box.conf[0].item() > 0.5:
-            x1, y1, x2, y2 = map(int, box.xyxy[0])
-            center = box_center((x1, y1, x2, y2))
-            img_points.append((center, "stumps"))
-        if result.names[int(box.cls[0])] == "popping-crease" and box.conf[0].item() > 0.5:
-            x1, y1, x2, y2 = map(int, box.xyxy[0])
-            center = box_center((x1, y1, x2, y2))
-            img_points.append((center, "popping-crease"))
-        if result.names[int(box.cls[0])] == "bowling-crease" and box.conf[0].item() > 0.5:
-            x1, y1, x2, y2 = map(int, box.xyxy[0])
-            center = box_center((x1, y1, x2, y2))
-            img_points.append((center, "bowling-crease"))
-
-print(len(pitch_points), len(img_points))
-
-stump_pts = sorted([pt for pt, label in img_points if label == "stumps"], key=lambda x: x[1], reverse=True) 
-print(stump_pts)
-bowling_crease_pts = [pt for pt, label in img_points if label == "bowling-crease"]
-popping_crease_pts = [pt for pt, label in img_points if label == "popping-crease"]
-img_points = [stump_pts[0], stump_pts[1], bowling_crease_pts[0], popping_crease_pts[0]]
-print(img_points)
-
-pitch_points = np.array(pitch_points, dtype=np.float32)
-img_points = np.array(img_points, dtype=np.float32)
-
-print(main_frame is None)
-
-H, mask = cv2.findHomography(img_points, pitch_points, method = cv2.RANSAC)
-print(H, mask)
-
-for point in img_points:
-    x, y = map(int, point)
-    cv2.circle(main_frame, (x, y), 8, (0, 0, 255), -1)
-
-birdseye = cv2.warpPerspective(
-    main_frame,
-    H,
-    (600, 1200)
-)
-
-cv2.imshow("Bird's Eye", birdseye)
-
-cv2.waitKey(0)
-video_writer.release()
+print("Coordinate list:", coord_list)
 cv2.destroyAllWindows()

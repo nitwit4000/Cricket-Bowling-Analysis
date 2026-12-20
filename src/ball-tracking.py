@@ -1,8 +1,15 @@
 from ultralytics import YOLO
 import cv2
+from pathlib import Path
 
-model = YOLO("models/pitch-geometry-detector.pt")
-video = cv2.VideoCapture("bowling-videos/my-bowling.mp4")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+MODEL_PATH = PROJECT_ROOT / "models" / "pitch-geometry-detector.pt"
+VIDEO_PATH = PROJECT_ROOT / "bowling-videos" / "my-bowling.mp4"
+OUTPUT_PATH = PROJECT_ROOT / "outputs" / "output_video.mp4"
+
+model = YOLO(str(MODEL_PATH))
+video = cv2.VideoCapture(str(VIDEO_PATH))
 meters_per_pixel = 6.5 / 240
 
 ret, frame = video.read()
@@ -64,11 +71,10 @@ while True:
         cv2.putText(frame_copy, f"Speed: {release_speed:.2f} km/h", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
     video_writer.write(frame_copy)'''
     video_writer.write(annotated_frame)
-    if cv2.waitKey(1) & 0xFF == ord('q'):
+    cv2.imshow("Frames", annotated_frame)
+    if cv2.waitKey(30) & 0xFF == ord('q'):
         break
 
-
-print(positions)
 video.release()
 video_writer.release()
 cv2.destroyAllWindows()
