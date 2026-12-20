@@ -46,7 +46,7 @@ pitch geometry.
 - [x] Train pitch geometry detector
 - [x] Detect pitch landmarks
 - [x] Implement initial homography
-- [x] Generate bird's-eye view
+- [ ] Generate bird's-eye view
 - [ ] Improve landmark extraction
 - [ ] Calibrate coordinates to real-world pitch dimensions
 
@@ -54,7 +54,7 @@ pitch geometry.
 
 - [x] Detect cricket ball
 - [x] Track ball across frames
-- [x] Estimate initial bowling speed
+- [ ] Estimate initial bowling speed
 - [ ] Transform ball coordinates using pitch geometry
 - [ ] Calculate trajectory
 - [ ] Detect bounce
